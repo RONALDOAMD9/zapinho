@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Zapinho
+GenericName=Cliente do WhatsApp
+Comment=WhatsApp com bandeja e respostas pela notificação
+Exec="@CMAKE_INSTALL_FULL_BINDIR@/zapinho"
+Icon=zapinho
+Terminal=false
+Categories=Network;InstantMessaging;
+Keywords=whatsapp;zap;mensagens;chat;
+StartupWMClass=zapinho
