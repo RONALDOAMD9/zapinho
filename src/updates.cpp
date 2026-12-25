@@ -1,8 +1,6 @@
 #include "updates.h"
 #include <QCoreApplication>
 #include <QDateTime>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QNetworkReply>
 #include <QSettings>
 #include <QVersionNumber>
@@ -31,12 +29,16 @@ void Updates::check()
     QNetworkRequest req(m_latest);
     req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("zapinho"));
     req.setTransferTimeout(20000);
-    QNetworkReply *reply = m_net.get(req);
+    // A página "latest" redireciona para ".../releases/tag/vX.Y.Z". A API do GitHub daria o mesmo, mas
+    // tem um limite por endereço IP, que em muitos provedores é dividido entre vários clientes.
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    QNetworkReply *reply = m_net.head(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError)
             return; // tenta de novo na próxima hora
-        const QString tag = QJsonDocument::fromJson(reply->readAll()).object().value(QStringLiteral("tag_name")).toString();
+        const QString tag = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl().path()
+                                .section(QStringLiteral("/releases/tag/"), 1);
         const auto version = QVersionNumber::fromString(tag.startsWith(u'v') ? tag.mid(1) : tag);
         if (version.isNull())
             return;

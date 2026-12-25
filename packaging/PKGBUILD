@@ -1,6 +1,6 @@
 # Montado pelo GitHub Actions a cada versão (.github/workflows/pacote.yml).
 pkgname=zapinho
-pkgver=1.3.0
+pkgver=1.3.1
 pkgrel=1
 pkgdesc='Cliente não oficial do WhatsApp com bandeja, respostas e chamadas pela notificação'
 arch=(x86_64)

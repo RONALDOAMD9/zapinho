@@ -119,7 +119,7 @@ App::App(const QUrl &home, bool testing)
             [this] { m_page->triggerAction(QWebEnginePage::Reload); });
 
     m_updates = new Updates(&m_settings, testing ? home.resolved(QUrl(QStringLiteral("/release")))
-        : QUrl(QStringLiteral("https://api.github.com/repos/RONALDOAMD9/zapinho/releases/latest")),
+        : QUrl(kProject + "/releases/latest"),
         [this] { return !muted(); }, this);
     connect(m_updates, &Updates::found, this, [this](const QString &version) {
         const bool packaged = QCoreApplication::applicationFilePath().startsWith(QLatin1String("/usr/bin/"));

@@ -46,10 +46,11 @@ class Web(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/next":
             self.send(json.dumps(commands.get()).encode(), "application/json")
-        elif self.path == "/release":
-            self.send(json.dumps({"tag_name": release}).encode(), "application/json")
         else:
             self.send((HERE / "fake.html").read_bytes(), "text/html; charset=utf-8")
+    def do_HEAD(self):
+        self.send_response(302); self.send_header("Location", "/releases/tag/" + release)
+        self.send_header("Content-Length", "0"); self.end_headers()
     def do_POST(self):
         events.put(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
         self.send(b"{}", "application/json")
