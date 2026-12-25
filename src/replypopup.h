@@ -1,12 +1,12 @@
 #pragma once
-#include <QFrame>
+#include "roundpanel.h"
 #include <QImage>
 #include <functional>
 
 class QLineEdit;
 
 // Caixinha de resposta sobre a tela, para shells que não desenham o campo na notificação.
-class ReplyPopup : public QFrame {
+class ReplyPopup : public RoundPanel {
     Q_OBJECT
 public:
     ReplyPopup(const QString &chat, const QString &message, const QImage &photo,

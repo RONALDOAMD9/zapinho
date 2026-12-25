@@ -3,17 +3,36 @@
 Cliente não oficial do WhatsApp para Linux: o WhatsApp Web numa janela própria,
 com ícone na bandeja e notificações que aceitam resposta. C++ e Qt WebEngine.
 
-## Instalar
+## Instalar no Arch, CachyOS e derivados
+
+Adicione o repositório do Zapinho ao `pacman` e instale:
+
+    printf '\n[zapinho]\nSigLevel = Optional\nServer = https://github.com/RONALDOAMD9/zapinho/releases/latest/download\n' | sudo tee -a /etc/pacman.conf
+    sudo pacman -Syu zapinho
+
+A partir daí ele é atualizado junto com o sistema. Depois de atualizar, feche e abra o Zapinho.
+
+Os pacotes são montados pelo GitHub Actions a partir deste código e baixados por HTTPS, mas não são
+assinados; por isso o `SigLevel = Optional`, que vale só para este repositório.
+
+Para remover: `sudo pacman -Rs zapinho`, e apague o bloco `[zapinho]` de `/etc/pacman.conf`.
+
+## Instalar pelo código, em outras distribuições
 
     ./install.sh
 
-Requer `qt6-webengine`, `qt6-svg`, `cmake` e `gcc`; `layer-shell-qt` é recomendado no Wayland. Para remover: `./uninstall.sh`.
+Instala só para o seu usuário. Requer Qt 6.8 ou mais novo com `qt6-webengine` e `qt6-svg`, `cmake` e um compilador C++20; `layer-shell-qt` é recomendado no Wayland. Para remover: `./uninstall.sh`.
 
 ## Uso
 
 - Fechar a janela mantém o app na bandeja. Para encerrar: **Sair** no menu do ícone, ou Ctrl+Q.
 - Clique no ícone: mostra ou oculta. O número vermelho são as conversas não lidas.
-- Menu do ícone: silenciar notificações e iniciar com o sistema.
+- Menu do ícone: iniciar com o sistema e as opções abaixo.
+- **Silenciar notificações**, no menu do ícone: por 1 hora, 8 horas, até as 8h ou até reativar. Chamadas continuam avisando, a menos que você desmarque essa opção.
+- **Conteúdo das notificações**, no menu do ícone: mostrar tudo, só o nome, ou ocultar nome e mensagem.
+- Se uma resposta falhar, a notificação oferece **Tentar de novo**, exceto quando a mensagem pode já ter saído.
+- **Avisar de nova versão**, no menu do ícone: consulta o GitHub uma vez por dia, sem enviar dados seus.
+- **Sobre o Zapinho**, no menu do ícone, mostra a versão (`zapinho --version` também).
 - `zapinho --toggle` mostra ou oculta a janela; útil num atalho de teclado.
 - Ctrl+R recarrega a página.
 
@@ -42,3 +61,9 @@ Se o WhatsApp mudar a tela de chamada, o ajuste é em `src/call.js`.
 
 Com `ZAPINHO_TEST_PLATFORM=wayland` os testes usam a tela e incluem as chamadas de vídeo.
 Usam uma página falsa e um D-Bus próprio, sem tocar na sua conta. Requerem `python-dbus` e `python-gobject`.
+
+
+## Publicar uma versão
+
+Mude a versão em `CMakeLists.txt` e `packaging/PKGBUILD` e envie uma tag anotada `vX.Y.Z`: a mensagem
+da tag vira as novidades, e o GitHub Actions monta e publica o pacote.

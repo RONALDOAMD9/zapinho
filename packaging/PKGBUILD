@@ -1,0 +1,22 @@
+# Montado pelo GitHub Actions a cada versão (.github/workflows/pacote.yml).
+pkgname=zapinho
+pkgver=1.3.0
+pkgrel=1
+pkgdesc='Cliente não oficial do WhatsApp com bandeja, respostas e chamadas pela notificação'
+arch=(x86_64)
+url='https://github.com/RONALDOAMD9/zapinho'
+license=(LicenseRef-custom)
+depends=(gcc-libs glibc hicolor-icon-theme layer-shell-qt qt6-base qt6-svg qt6-translations qt6-webengine)
+makedepends=(cmake git)
+options=(!debug)
+source=("$pkgname::git+$url.git#tag=v$pkgver")
+sha256sums=(SKIP)
+
+build() {
+  cmake -S "$pkgname" -B build -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

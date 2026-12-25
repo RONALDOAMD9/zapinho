@@ -1,5 +1,7 @@
 #include "roundpanel.h"
+#include <QElapsedTimer>
 #include <QPainter>
+#include <QTimer>
 
 RoundPanel::RoundPanel(Qt::WindowFlags flags, qreal radius) : QWidget(nullptr, flags), m_radius(radius)
 {
@@ -14,6 +16,23 @@ QString RoundPanel::buttonStyle()
         "QPushButton:hover{background:rgba(128,128,128,90)}"
         "QPushButton#hangup{background:#c62828;border-color:#c62828;color:white;font-weight:bold}"
         "QPushButton#hangup:hover{background:#e53935}");
+}
+
+void RoundPanel::setVisible(bool on)
+{
+    constexpr int pause = 300;
+    static QElapsedTimer lastChange; // de qualquer painel
+    m_wanted = on;
+    if (on && !isVisible() && lastChange.isValid() && lastChange.elapsed() < pause) {
+        QTimer::singleShot(pause - lastChange.elapsed() + 1, this, [this] {
+            if (m_wanted && !isVisible())
+                setVisible(true);
+        });
+        return;
+    }
+    if (on != isVisible())
+        lastChange.restart();
+    QWidget::setVisible(on);
 }
 
 void RoundPanel::paintEvent(QPaintEvent *)

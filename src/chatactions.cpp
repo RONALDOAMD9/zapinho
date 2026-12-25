@@ -35,7 +35,7 @@ void ChatActions::next()
     job.openChat();
 
     const int id = ++m_id;
-    const QJsonArray args{id, job.chat, job.text ? QJsonValue(*job.text) : QJsonValue()};
+    const QJsonArray args{id, job.chat, job.text ? QJsonValue(*job.text) : QJsonValue(), job.preview};
     const QString list = QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact));
     m_page->runJavaScript(m_script + QStringLiteral("(...") + list + QStringLiteral(");"),
                           QWebEngineScript::ApplicationWorld);
@@ -51,16 +51,17 @@ void ChatActions::poll(int id, int triesLeft)
                 return;
             const QVariantMap s = v.toMap();
             if (s.value(QStringLiteral("done")).toBool())
-                finish(s.value(QStringLiteral("ok")).toBool(), s.value(QStringLiteral("error")).toString());
+                finish(s.value(QStringLiteral("ok")).toBool(), s.value(QStringLiteral("error")).toString(),
+                       s.value(QStringLiteral("retry")).toBool());
             else if (triesLeft <= 0)
-                finish(false, tr("o WhatsApp não respondeu a tempo"));
+                finish(false, tr("o WhatsApp não respondeu a tempo"), false);
             else
                 poll(id, triesLeft - 1);
         });
     });
 }
 
-void ChatActions::finish(bool ok, const QString &error)
+void ChatActions::finish(bool ok, const QString &error, bool canRetry)
 {
     const bool read = !m_queue.head().text;
     // Marcar como lida: o WhatsApp precisa de um instante com a conversa em foco.
@@ -72,7 +73,7 @@ void ChatActions::finish(bool ok, const QString &error)
         if (m_queue.isEmpty() && !m_windowVisible())
             m_page->setVisible(false);
         if (job.done)
-            job.done(ok, error);
+            job.done(ok, error, canRetry);
         if (!m_busy)
             next();
     });

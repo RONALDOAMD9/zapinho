@@ -10,6 +10,7 @@ struct Notice {
     QString body; // texto puro; o escape de marcação é feito no envio
     QImage image;
     bool canReply = false;
+    bool hideName = false; // não citar o contato no campo de resposta
     bool call = false; // urgente e visível enquanto toca
     QList<std::pair<QString, QString>> actions; // id, rótulo
     std::function<void(const QString &action)> onAction;

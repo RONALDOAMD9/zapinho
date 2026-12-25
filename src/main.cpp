@@ -3,6 +3,8 @@
 #include <QCommandLineParser>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QLibraryInfo>
+#include <QTranslator>
 
 int main(int argc, char **argv)
 {
@@ -16,10 +18,14 @@ int main(int argc, char **argv)
 
     QApplication app(argc, argv);
     app.setApplicationName("zapinho");
-    app.setApplicationVersion("1.0.0");
+    app.setApplicationVersion(ZAPINHO_VERSION);
     app.setDesktopFileName("zapinho");
     app.setWindowIcon(QIcon(":/data/zapinho.svg"));
     app.setQuitOnLastWindowClosed(false);
+    // Botões padrão (Fechar, Sim, Não). Os textos do app são só em português, então eles também.
+    QTranslator qtTexts;
+    if (qtTexts.load("qtbase_pt_BR", QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
+        app.installTranslator(&qtTexts);
 
     QCommandLineParser cli;
     cli.setApplicationDescription(QObject::tr("WhatsApp com bandeja e respostas pela notificação"));

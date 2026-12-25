@@ -7,6 +7,7 @@
 #include <functional>
 
 class Notifier;
+struct Notice;
 class QWebEnginePage;
 
 // Acompanha a tela de chamada da página e a leva para a notificação e a barrinha.
@@ -15,6 +16,8 @@ class Calls : public QObject {
 public:
     struct Host {
         std::function<bool()> windowVisible, windowActive, silent, pageBusy;
+        std::function<void(Notice &)> hidePrivate; // aplica a opção de ocultar conteúdo
+        std::function<void(const CallState &)> tick;
         std::function<void()> showWindow;
         std::function<QWidget *()> lendView; // tira a página da janela principal
         std::function<void()> returnView;

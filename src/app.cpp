@@ -2,9 +2,12 @@
 #include "calls.h"
 #include "chatactions.h"
 #include "replypopup.h"
+#include "updates.h"
 #include "webpage.h"
 #include <QApplication>
+#include <QActionGroup>
 #include <QCloseEvent>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -12,6 +15,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -20,6 +24,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QWebEngineDownloadRequest>
+#include <qtwebenginecoreglobal.h>
 #include <QWebEngineFullScreenRequest>
 #include <QWebEngineNotification>
 #include <QWebEnginePermission>
@@ -27,6 +32,10 @@
 #include <QWebEngineSettings>
 #include <QWebEngineView>
 #include <QWindow>
+
+namespace {
+const QString kProject = QStringLiteral("https://github.com/RONALDOAMD9/zapinho");
+}
 
 App::App(const QUrl &home, bool testing)
     : m_settings(QStringLiteral("zapinho"), testing ? QStringLiteral("teste") : QStringLiteral("zapinho"))
@@ -61,8 +70,16 @@ App::App(const QUrl &home, bool testing)
     m_calls = new Calls(m_page, &m_notifier, {
         .windowVisible = [this] { return isVisible() && !isMinimized(); },
         .windowActive = [this] { return isVisible() && !isMinimized() && isActiveWindow(); },
-        .silent = [this] { return m_settings.value("silent", false).toBool(); },
+        .silent = [this] { return callsSilenced(); },
         .pageBusy = [this] { return m_actions->busy(); },
+        .hidePrivate = [this](Notice &n) { hidePrivate(n); },
+        .tick = [this](const CallState &c) {
+            // Silenciado e na bandeja: sem sons, exceto de uma chamada permitida ou já atendida.
+            const bool call = c.present && (!c.incoming || !callsSilenced());
+            const bool quiet = muted() && !call && (!isVisible() || isMinimized());
+            if (m_page->isAudioMuted() != quiet)
+                m_page->setAudioMuted(quiet);
+        },
         .showWindow = [this] { Show(); },
         .lendView = [this]() -> QWidget * {
             takeCentralWidget();
@@ -101,6 +118,32 @@ App::App(const QUrl &home, bool testing)
     connect(new QShortcut(QKeySequence(QStringLiteral("Ctrl+R")), this), &QShortcut::activated, m_page,
             [this] { m_page->triggerAction(QWebEnginePage::Reload); });
 
+    m_updates = new Updates(&m_settings, testing ? home.resolved(QUrl(QStringLiteral("/release")))
+        : QUrl(QStringLiteral("https://api.github.com/repos/RONALDOAMD9/zapinho/releases/latest")),
+        [this] { return !muted(); }, this);
+    connect(m_updates, &Updates::found, this, [this](const QString &version) {
+        const bool packaged = QCoreApplication::applicationFilePath().startsWith(QLatin1String("/usr/bin/"));
+        Notice n;
+        n.title = tr("Zapinho %1 disponível").arg(version);
+        n.body = packaged ? tr("Atualize o sistema para instalar e depois reabra o Zapinho.")
+                          : tr("Veja como atualizar na página do projeto.");
+        n.actions = {{QStringLiteral("news"), tr("Ver novidades")}};
+        n.onAction = [](const QString &) { QDesktopServices::openUrl(QUrl(kProject + "/releases/latest")); };
+        m_notifier.show(std::move(n));
+    });
+    if (!testing) {
+        m_updates->start();
+        // O app mudou de lugar (do script para o pacote, por exemplo): acerta o início automático.
+        QFile f(autostartPath());
+        if (f.open(QIODevice::ReadOnly)) {
+            static const QRegularExpression exec(QStringLiteral("^Exec=\"([^\"]+)\""), QRegularExpression::MultilineOption);
+            const auto m = exec.match(QString::fromUtf8(f.readAll()));
+            f.close();
+            if (m.hasMatch() && !QFile::exists(m.captured(1)))
+                setAutostart(true);
+        }
+    }
+
     buildTray();
     setUnread(0);
     m_page->load(home);
@@ -119,22 +162,97 @@ void App::buildTray()
     auto *menu = new QMenu(this);
     menu->addAction(tr("Abrir / ocultar"), this, &App::Toggle);
     menu->addSeparator();
-    QAction *dnd = menu->addAction(tr("Silenciar notificações"));
-    dnd->setCheckable(true);
-    dnd->setChecked(m_settings.value("silent", false).toBool());
-    connect(dnd, &QAction::toggled, this, [this](bool on) { m_settings.setValue("silent", on); });
+    m_muteMenu = menu->addMenu(QString());
+    const auto inHours = [this](int h) { mute(QDateTime::currentSecsSinceEpoch() + h * 3600); };
+    m_muteMenu->addAction(tr("Por 1 hora"), this, [=] { inHours(1); });
+    m_muteMenu->addAction(tr("Por 8 horas"), this, [=] { inHours(8); });
+    m_muteMenu->addAction(tr("Até as 8h da manhã"), this, [this] {
+        QDateTime t(QDate::currentDate(), QTime(8, 0));
+        if (t <= QDateTime::currentDateTime())
+            t = QDateTime(QDate::currentDate().addDays(1), QTime(8, 0));
+        mute(t.toSecsSinceEpoch());
+    });
+    m_muteMenu->addAction(tr("Até eu reativar"), this, [this] { mute(0); });
+    m_unmute = m_muteMenu->addAction(tr("Reativar agora"), this, [this] { mute(-1); });
+    m_muteMenu->addSeparator();
+    QAction *calls = m_muteMenu->addAction(tr("Avisar de chamadas mesmo assim"));
+    calls->setCheckable(true);
+    calls->setChecked(m_settings.value("callsWhenMuted", true).toBool());
+    connect(calls, &QAction::toggled, this, [this](bool on) { m_settings.setValue("callsWhenMuted", on); });
+
+    QMenu *privacy = menu->addMenu(tr("Conteúdo das notificações"));
+    auto *group = new QActionGroup(privacy);
+    const QStringList levels{tr("Mostrar tudo"), tr("Só o nome"), tr("Ocultar nome e mensagem")};
+    for (int i = 0; i < levels.size(); ++i) {
+        QAction *a = privacy->addAction(levels[i]);
+        a->setCheckable(true);
+        a->setChecked(m_settings.value("privacy", ShowAll).toInt() == i);
+        group->addAction(a);
+        connect(a, &QAction::triggered, this, [this, i] { m_settings.setValue("privacy", i); });
+    }
+    menu->addSeparator();
     QAction *autostart = menu->addAction(tr("Iniciar com o sistema"));
     autostart->setCheckable(true);
     autostart->setChecked(QFile::exists(autostartPath()));
     connect(autostart, &QAction::toggled, this, &App::setAutostart);
+    QAction *news = menu->addAction(tr("Avisar de nova versão"));
+    news->setCheckable(true);
+    news->setChecked(m_settings.value("updates/enabled", true).toBool());
+    connect(news, &QAction::toggled, this, [this](bool on) { m_settings.setValue("updates/enabled", on); });
     menu->addAction(tr("Esquecer permissão de microfone e câmera"), this, [this] { m_settings.remove("allow"); });
     menu->addSeparator();
+    menu->addAction(tr("Sobre o Zapinho"), this, &App::About);
     menu->addAction(tr("Sair"), this, &App::Quit);
     m_tray.setContextMenu(menu);
+    connect(&m_muteTimer, &QTimer::timeout, this, &App::refreshMute);
+    refreshMute();
     connect(&m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
         if (r == QSystemTrayIcon::Trigger)
             Toggle();
     });
+}
+
+bool App::muted() const
+{
+    return m_settings.value("silent", false).toBool()
+        || m_settings.value("silentUntil", 0).toLongLong() > QDateTime::currentSecsSinceEpoch();
+}
+
+bool App::callsSilenced() const
+{
+    return muted() && !m_settings.value("callsWhenMuted", true).toBool();
+}
+
+void App::mute(qint64 until)
+{
+    m_settings.setValue("silent", until == 0);
+    m_settings.setValue("silentUntil", qMax<qint64>(until, 0));
+    refreshMute();
+}
+
+void App::refreshMute()
+{
+    const bool on = muted(), indefinite = m_settings.value("silent", false).toBool();
+    const QDateTime until = QDateTime::fromSecsSinceEpoch(m_settings.value("silentUntil", 0).toLongLong());
+    m_muteMenu->setTitle(!on ? tr("Silenciar notificações") : indefinite ? tr("Silenciado")
+        : tr("Silenciado até %1").arg(until.toString(until.date() == QDate::currentDate() ? "HH:mm" : "dd/MM HH:mm")));
+    m_unmute->setEnabled(on);
+    // Consulta periódica em vez de um único disparo: continua certo depois de suspender o computador.
+    on && !indefinite ? m_muteTimer.start(20000) : m_muteTimer.stop();
+}
+
+void App::hidePrivate(Notice &n) const
+{
+    const int level = m_settings.value("privacy", ShowAll).toInt();
+    if (level == ShowAll)
+        return;
+    if (!n.call)
+        n.body = tr("Nova mensagem");
+    if (level == HideAll) {
+        n.title = QStringLiteral("WhatsApp");
+        n.image = {};
+        n.hideName = true;
+    }
 }
 
 void App::setUnread(int n)
@@ -164,7 +282,7 @@ void App::setUnread(int n)
         icon.addPixmap(pm);
     }
     m_tray.setIcon(icon);
-    m_tray.setToolTip(n > 0 ? tr("Zapinho: %n conversa(s) não lida(s)", nullptr, n) : QStringLiteral("Zapinho"));
+    m_tray.setToolTip(n > 0 ? tr("Zapinho: %1 não lida(s)").arg(n) : QStringLiteral("Zapinho"));
     m_tray.show();
 }
 
@@ -197,12 +315,50 @@ void App::Toggle()
         Show();
 }
 
+void App::About()
+{
+    if (!m_about) {
+        m_about = new QMessageBox;
+        m_about->setAttribute(Qt::WA_DeleteOnClose);
+        m_about->setWindowTitle(tr("Sobre o Zapinho"));
+        m_about->setIconPixmap(QIcon(QStringLiteral(":/data/zapinho.svg")).pixmap(QSize(72, 72), devicePixelRatioF()));
+        m_about->setText(tr("<h2>Zapinho</h2><p><b>Versão %1</b></p>").arg(qApp->applicationVersion())
+            + (m_updates->newer().isEmpty() ? QString() : tr("<p>Nova versão disponível: %1</p>").arg(m_updates->newer())));
+        m_about->setInformativeText(tr("<p>Cliente não oficial do WhatsApp para Linux.<br>Sem vínculo com o WhatsApp ou a Meta.</p>"
+                                       "<p>Qt %1 · Chromium %2<br>Correções de segurança até a versão %3</p>"
+                                       "<p><a href=\"%4\">Página do projeto no GitHub</a></p>")
+                                        .arg(QString::fromLatin1(qVersion()), QString::fromLatin1(qWebEngineChromiumVersion()),
+                                             QString::fromLatin1(qWebEngineChromiumSecurityPatchVersion()), kProject));
+        m_about->addButton(tr("Fechar"), QMessageBox::RejectRole);
+        m_about->setModal(false);
+    }
+    m_about->show();
+    m_about->activateWindow();
+}
+
 void App::Quit()
 {
     m_quitting = true;
     m_settings.setValue("geometry", saveGeometry());
     m_tray.hide();
     qApp->quit();
+}
+
+QString App::TestSet(const QString &key, const QString &value)
+{
+    if (!m_testing)
+        return {};
+    if (key == QLatin1String("menu")) {
+        for (QAction *a : m_muteMenu->actions())
+            if (a->text() == value)
+                a->trigger();
+    } else if (key == QLatin1String("check")) {
+        m_updates->check();
+    } else if (!key.isEmpty()) {
+        m_settings.setValue(key, value);
+    }
+    refreshMute();
+    return m_muteMenu->title() + (m_page->isAudioMuted() ? "|sem som" : "|com som");
 }
 
 QString App::TestCallBar(const QString &button)
@@ -257,10 +413,11 @@ void App::closeEvent(QCloseEvent *e)
 
 void App::present(std::unique_ptr<QWebEngineNotification> web)
 {
-    if (m_settings.value("silent", false).toBool())
-        return;
     const std::shared_ptr<QWebEngineNotification> n(std::move(web));
-    if (Calls::isCallText(n->message()))
+    const bool call = Calls::isCallText(n->message());
+    if (call ? callsSilenced() : muted())
+        return;
+    if (call)
         return m_calls->absorb(n->icon(), [this, n] { presentMessage(n); });
     presentMessage(n);
 }
@@ -276,18 +433,24 @@ void App::presentMessage(const std::shared_ptr<QWebEngineNotification> &n)
     const QImage photo = notice.image = n->icon();
     notice.canReply = true;
     notice.actions = {{QStringLiteral("read"), tr("Marcar como lida")}};
-    const std::function<void(const QString &)> reply = [=, this](const QString &text) {
-        closeChatNotices(chat);
-        m_actions->enqueue({chat, open, text, [=, this](bool ok, const QString &error) {
-            if (ok)
-                return;
-            // O texto volta na notificação, para não se perder.
-            m_notifier.show({.title = tr("Resposta não confirmada: %1").arg(chat),
-                             .body = tr("Motivo: %1.\nSua mensagem: %2").arg(error, text),
-                             .image = {}, .canReply = false, .actions = {},
-                             .onAction = [=, this](const QString &) { Show(); open(); }, .onReply = {}});
-        }});
+    const auto openChat = [=, this] {
+        m_actions->enqueue({chat, open, std::nullopt, [](bool ok, const QString &e, bool) {
+            if (!ok)
+                qWarning("Não abriu a conversa: %s", qPrintable(e));
+        }, message});
     };
+    // Guardada à parte porque uma falha pode precisar chamá-la de novo.
+    const auto send = std::make_shared<std::function<void(const QString &)>>();
+    const std::weak_ptr weakSend = send;
+    *send = [=, this](const QString &text) {
+        closeChatNotices(chat);
+        const auto again = weakSend.lock();
+        m_actions->enqueue({chat, open, text, [=, this](bool ok, const QString &error, bool canRetry) {
+            if (!ok)
+                replyFailed(chat, text, error, canRetry, [again](const QString &t) { (*again)(t); }, openChat);
+        }, message});
+    };
+    const std::function<void(const QString &)> reply = [send](const QString &t) { (*send)(t); };
     notice.onReply = reply;
     notice.onAction = [=, this](const QString &action) {
         if (action == QLatin1String("quick-reply")) {
@@ -297,16 +460,17 @@ void App::presentMessage(const std::shared_ptr<QWebEngineNotification> &n)
         }
         closeChatNotices(chat);
         if (action == QLatin1String("read")) {
-            m_actions->enqueue({chat, open, std::nullopt, [](bool ok, const QString &e) {
+            m_actions->enqueue({chat, open, std::nullopt, [](bool ok, const QString &e, bool) {
                 if (!ok)
                     qWarning("Não marcou como lida: %s", qPrintable(e));
-            }});
+            }, message});
         } else {
             Show();
-            open();
+            openChat();
         }
     };
 
+    hidePrivate(notice);
     const quint64 key = m_notifier.show(std::move(notice));
     m_byChat.insert(chat, key);
     // Lida no celular: o WhatsApp fecha a notificação e nós também.
@@ -315,6 +479,37 @@ void App::presentMessage(const std::shared_ptr<QWebEngineNotification> &n)
         m_notifier.close(key);
     }, Qt::QueuedConnection);
     n->show();
+}
+
+void App::replyFailed(const QString &chat, const QString &text, const QString &error, bool canRetry,
+                      std::function<void(const QString &)> send, std::function<void()> openChat)
+{
+    const int level = m_settings.value("privacy", ShowAll).toInt();
+    Notice n;
+    n.title = level == HideAll ? tr("Resposta não confirmada") : tr("Resposta não confirmada: %1").arg(chat);
+    n.body = tr("Motivo: %1.").arg(error);
+    if (!canRetry)
+        n.body += tr(" Confira na conversa antes de reenviar.");
+    if (level == ShowAll)
+        n.body += tr("\nSua mensagem: %1").arg(text);
+    if (canRetry)
+        n.actions << std::pair{QStringLiteral("retry"), tr("Tentar de novo")};
+    n.actions << std::pair{QStringLiteral("edit"), tr("Ver texto")};
+    const auto used = std::make_shared<bool>(false); // dois cliques não enviam duas vezes
+    n.onAction = [=, this](const QString &a) {
+        if (a == QLatin1String("edit")) {
+            m_popup = new ReplyPopup(chat, tr("Não confirmada: %1.").arg(error), {}, send);
+            m_popup->input()->setText(text);
+            m_popup->present();
+        } else if (a == QLatin1String("retry")) {
+            if (!std::exchange(*used, true))
+                send(text);
+        } else {
+            Show();
+            openChat();
+        }
+    };
+    m_notifier.show(std::move(n));
 }
 
 void App::closeChatNotices(const QString &chat)

@@ -1,8 +1,8 @@
 <!doctype html><meta charset="utf-8"><title>WhatsApp</title>
-<div id="main"></div><style>#frame{transform:translate(300px,200px);width:382px;overflow:hidden;contain:layout}#calls>div{display:flex;flex-direction:column;background:#222;color:#fff;height:340px}#calls>div>div:first-child{flex:1}canvas{width:100%;height:220px}</style><div id="frame"><div id="calls"></div></div>
+<div id="pane-side" role="grid"></div><div id="main"></div><style>#frame{transform:translate(300px,200px);width:382px;overflow:hidden;contain:layout}#calls>div{display:flex;flex-direction:column;background:#222;color:#fff;height:340px}#calls>div>div:first-child{flex:1}canvas{width:100%;height:220px}</style><div id="frame"><div id="calls"></div></div>
 <script>
 // Imitação mínima do WhatsApp Web: conversa renderizada via requestAnimationFrame.
-const drafts = {}; let current = null;
+const drafts = {}; let current = null, stuck = false;
 const post = o => fetch("/event", {method: "POST", body: JSON.stringify(o)});
 const esc = s => s.replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
 function open_(chat) {
@@ -10,14 +10,23 @@ function open_(chat) {
     current = chat;
     const title = esc(chat).replace("🎉", '<img alt="🎉">');
     main.innerHTML = `<header><span dir="auto">${title}</span><span dir="auto">subtítulo</span></header>
-      <footer><div contenteditable="true"></div><button><span data-icon="send">&gt;</span></button></footer>`;
+      <footer><div contenteditable="true"></div><button><svg><title>ic-mic</title></svg></button><button id="send"><svg><title>wds-ic-send-filled</title></svg></button></footer>`;
     const box = main.querySelector("[contenteditable]");
     box.textContent = drafts[chat] || "";
-    main.querySelector("button").onclick = () => {
+    main.querySelector("#send").onclick = () => {
+      if (stuck) return;
       post({type: "sent", chat: current, text: box.textContent}); box.textContent = "";
     };
     if (document.hasFocus()) post({type: "read", chat});
   }, 60));
+}
+const rows = {};
+function addRow(chat, body, target) {
+  const key = target || chat; if (rows[key]) rows[key].remove();
+  const r = rows[key] = document.createElement("div"); r.setAttribute("role", "row");
+  r.innerHTML = `<span title="${esc(chat)}">${esc(chat)}</span><span title="${esc(body)}">${esc(body)}</span>`;
+  r.addEventListener("mousedown", () => { post({type: "row", key}); open_(chat); }); // como no React do WhatsApp
+  document.getElementById("pane-side").prepend(r);
 }
 const live = {};
 const cv = Object.assign(document.createElement("canvas"), {width: 64, height: 64});
@@ -66,12 +75,16 @@ async function loop() {
       if (!c.webFirst) { await new Promise(r => setTimeout(r, 100)); web(); }
       continue;
     }
+    if (c.nodraft) delete drafts[c.nodraft];
+    stuck = !!c.stuck;
     if (c.draft) drafts[c.draft] = "rascunho";
     if (c.title) document.title = c.title;
     if (c.closeId) live[c.closeId].close();
+    if (c.row) { addRow(c.row, c.body, c.key); continue; }
     if (c.chat) {
+      if (c.deaf && !c.norow) addRow(c.chat, c.body);
       const n = live[c.id] = new Notification(c.chat, {body: c.body, tag: c.id, icon});
-      n.onclick = () => open_(c.opens || c.chat);
+      n.onclick = () => c.deaf || open_(c.opens || c.chat);
     }
   }
 }

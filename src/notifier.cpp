@@ -83,7 +83,7 @@ quint64 Notifier::show(Notice n)
     if (n.canReply) {
         if (m_inlineReply) {
             actions << QStringLiteral("inline-reply") << tr("Responder");
-            hints[QStringLiteral("x-kde-reply-placeholder-text")] = tr("Responder a %1…").arg(n.title);
+            hints[QStringLiteral("x-kde-reply-placeholder-text")] = n.hideName ? tr("Responder…") : tr("Responder a %1…").arg(n.title);
             hints[QStringLiteral("x-kde-reply-submit-button-text")] = tr("Enviar");
         }
         if (m_replyButton || !m_inlineReply)

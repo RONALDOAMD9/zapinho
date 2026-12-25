@@ -59,7 +59,7 @@ void Calls::openMini()
     m_mini->update(m_state);
     m_mini->present(m_host.lendView());
     // A página leva um instante para se ajustar ao tamanho novo.
-    QTimer::singleShot(600, this, [this] {
+    QTimer::singleShot(m_mini->isVisible() ? 600 : 900, this, [this] {
         if (!m_miniOpen)
             return;
         run(QStringLiteral("mini"), m_state.name, [this](bool ok) {
@@ -162,6 +162,7 @@ void Calls::poll()
 void Calls::apply(const CallState &s)
 {
     const CallState old = std::exchange(m_state, s);
+    m_host.tick(s);
     if (m_notice && (!s.incoming || s.name != old.name)) {
         m_notifier->close(m_notice);
         m_notice = 0;
@@ -218,6 +219,7 @@ void Calls::notify()
         else
             m_host.showWindow();
     };
+    m_host.hidePrivate(n);
     m_notice = m_notifier->show(std::move(n));
 }
 

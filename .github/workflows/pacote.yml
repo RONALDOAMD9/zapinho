@@ -1,0 +1,46 @@
+# Cada tag vX.Y.Z vira uma versão no GitHub com o pacote e o índice do pacman.
+name: Pacote
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  pacote:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Ferramentas
+        run: |
+          pacman -Syu --noconfirm git github-cli
+          useradd -m build
+          echo 'build ALL=(ALL) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/build
+          echo 'PACKAGER="Zapinho <https://github.com/RONALDOAMD9/zapinho>"' >> /etc/makepkg.conf
+      - name: Montar
+        run: |
+          git clone --depth 1 --branch "$TAG" "https://github.com/$GH_REPO.git" /home/build/zapinho
+          cd /home/build/zapinho
+          test "v$(. packaging/PKGBUILD; echo "$pkgver")" = "$TAG"
+          git for-each-ref --format='%(contents)' "refs/tags/$TAG" > /home/build/notas
+          chown -R build: /home/build
+          su build -c 'cd packaging && makepkg -s --noconfirm'
+      - name: Conferir
+        run: |
+          cd /home/build/zapinho/packaging
+          pacman -U --noconfirm ./*.pkg.tar.zst
+          test "$(su build -c 'QT_QPA_PLATFORM=offscreen zapinho --version')" = "zapinho ${TAG#v}"
+      - name: Publicar
+        run: |
+          mkdir /tmp/repo && cd /tmp/repo
+          cp /home/build/zapinho/packaging/*.pkg.tar.zst .
+          repo-add zapinho.db.tar.gz ./*.pkg.tar.zst
+          for f in db files; do cp --remove-destination "$(readlink -f zapinho.$f)" zapinho.$f; done
+          gh release create "$TAG" --verify-tag --title "Zapinho ${TAG#v}" --notes-file /home/build/notas \
+            ./*.pkg.tar.zst zapinho.db zapinho.files

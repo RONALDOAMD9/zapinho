@@ -4,16 +4,38 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QVBoxLayout>
 
+static QPixmap roundPhoto(const QImage &photo, int size, qreal dpr)
+{
+    QPixmap out(QSize(size, size) * dpr);
+    out.setDevicePixelRatio(dpr);
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    QPainterPath circle;
+    circle.addEllipse(0, 0, size, size);
+    p.setClipPath(circle);
+    const int side = qMin(photo.width(), photo.height()); // recorte central, sem distorcer
+    p.drawImage(QRectF(0, 0, size, size), photo,
+                QRectF((photo.width() - side) / 2.0, (photo.height() - side) / 2.0, side, side));
+    return out;
+}
+
 ReplyPopup::ReplyPopup(const QString &chat, const QString &message, const QImage &photo,
                        std::function<void(const QString &)> onSend)
-    : QFrame(nullptr, Qt::Dialog | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint), m_onSend(std::move(onSend))
+    : RoundPanel(Qt::Dialog | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint, 26), m_onSend(std::move(onSend))
 {
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle(tr("Responder"));
-    setFrameShape(QFrame::StyledPanel);
+    setStyleSheet(buttonStyle() + QStringLiteral(
+        "QLineEdit{border:1px solid rgba(128,128,128,90);border-radius:16px;padding:0 14px;min-height:30px;max-height:30px;"
+        "background:palette(base);color:palette(text)}"
+        "QLineEdit:focus{border-color:palette(highlight)}"
+        "QPushButton:disabled{color:rgba(128,128,128,160)}"));
     setFixedWidth(440);
 
     auto *title = new QLabel(chat);
@@ -34,7 +56,7 @@ ReplyPopup::ReplyPopup(const QString &chat, const QString &message, const QImage
     top->setSpacing(12);
     if (!photo.isNull()) {
         auto *pic = new QLabel;
-        pic->setPixmap(QPixmap::fromImage(photo.scaled(44, 44, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+        pic->setPixmap(roundPhoto(photo, 44, devicePixelRatioF()));
         top->addWidget(pic, 0, Qt::AlignTop);
     }
     top->addLayout(texts, 1);
@@ -52,7 +74,7 @@ ReplyPopup::ReplyPopup(const QString &chat, const QString &message, const QImage
     row->addWidget(button);
 
     auto *all = new QVBoxLayout(this);
-    all->setContentsMargins(16, 14, 16, 14);
+    all->setContentsMargins(18, 16, 18, 16);
     all->setSpacing(12);
     all->addLayout(top);
     all->addLayout(row);
@@ -84,5 +106,5 @@ void ReplyPopup::keyPressEvent(QKeyEvent *e)
     if (e->key() == Qt::Key_Escape)
         close();
     else
-        QFrame::keyPressEvent(e);
+        RoundPanel::keyPressEvent(e);
 }

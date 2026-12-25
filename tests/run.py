@@ -15,6 +15,7 @@ import dbus, dbus.service
 from dbus.mainloop.glib import DBusGMainLoop, threads_init
 from gi.repository import GLib
 
+release = "v0.9.0"
 commands, events, notes, closes = (queue.Queue() for _ in range(4))
 NAME = "org.freedesktop.Notifications"
 
@@ -45,6 +46,8 @@ class Web(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/next":
             self.send(json.dumps(commands.get()).encode(), "application/json")
+        elif self.path == "/release":
+            self.send(json.dumps({"tag_name": release}).encode(), "application/json")
         else:
             self.send((HERE / "fake.html").read_bytes(), "text/html; charset=utf-8")
     def do_POST(self):
@@ -122,6 +125,19 @@ try:
     check("Esc cancela sem enviar")
 
     while not closes.empty(): closes.get()
+    n = message("m1", "Pat", deaf=True); emit(server.NotificationReplied, n["id"], "pela lista")
+    assert events.get(timeout=15) == {"type": "row", "key": "Pat"}
+    assert events.get(timeout=15) == {"type": "sent", "chat": "Pat", "text": "pela lista"}
+    check("clique na notificação sem efeito: abre pela lista e envia")
+    commands.put({"row": "Rui", "body": "outra coisa", "key": "Rui-1"}); commands.put({"row": "Rui", "body": "chego já", "key": "Rui-2"})
+    n = message("m2", "Rui", "chego já", deaf=True, norow=True); emit(server.NotificationReplied, n["id"], "ok")
+    assert events.get(timeout=15) == {"type": "row", "key": "Rui-2"}
+    assert events.get(timeout=15)["type"] == "sent"
+    commands.put({"row": "Sol", "body": "igual", "key": "Sol-1"}); commands.put({"row": "Sol", "body": "igual", "key": "Sol-2"})
+    n = message("m3", "Sol", "igual", deaf=True, norow=True); emit(server.NotificationReplied, n["id"], "nada")
+    f = notes.get(timeout=20); assert "mais de uma" in f["body"] and "nada" in f["body"], f; quiet(events)
+    check("nomes repetidos: escolhe pela mensagem ou não envia")
+
     n = message("d", "Caio", opens="Outra pessoa")
     emit(server.NotificationReplied, n["id"], "segredo")
     f = notes.get(timeout=20); assert "segredo" in f["body"] and "Caio" in f["title"], f; quiet(events)
@@ -131,6 +147,50 @@ try:
     emit(server.NotificationReplied, n["id"], "resposta")
     f = notes.get(timeout=20); assert "rascunho" in f["body"], f; quiet(events)
     check("rascunho existente preservado")
+    assert "retry" in f["actions"], f["actions"]
+    commands.put({"nodraft": "Duda"}); time.sleep(.3)
+    emit(server.ActionInvoked, f["id"], "retry"); emit(server.ActionInvoked, f["id"], "retry")
+    assert events.get(timeout=15) == {"type": "sent", "chat": "Duda", "text": "resposta"}
+    quiet(events); quiet(notes, .5)
+    n = message("e2", "Davi", stuck=True); emit(server.NotificationReplied, n["id"], "talvez")
+    f = notes.get(timeout=20); assert "retry" not in f["actions"] and "Confira" in f["body"], f
+    check("tentar de novo: envia uma vez só, e não aparece se a mensagem pode já ter saído")
+
+    iface.TestSet("privacy", "1")
+    n = message("p1", "Bento", "segredo"); assert n["body"] == "Nova mensagem" and "image-data" in n["hints"], n
+    iface.TestSet("privacy", "2")
+    commands.put(dict(id="p2", chat="Bento", body="segredo")); n = notes.get(timeout=10)
+    assert "Bento" not in str(n) and "segredo" not in str(n) and "image-data" not in n["hints"], n
+    emit(server.NotificationReplied, n["id"], "oi, Bento")
+    assert events.get(timeout=15) == {"type": "sent", "chat": "Bento", "text": "oi, Bento"}
+    commands.put({"call": {"name": "Bento"}}); n = notes.get(timeout=10)
+    assert "Bento" not in str(n) and "accept" in n["actions"], n
+    commands.put({"call": None}); time.sleep(1)
+    commands.put(dict(id="p3", chat="Bento", body="x", draft="Bento")); n = notes.get(timeout=10)
+    emit(server.NotificationReplied, n["id"], "segredo"); f = notes.get(timeout=20)
+    assert "Bento" not in str(f) and "segredo" not in str(f), f
+    iface.TestSet("privacy", "0")
+    check("conteúdo oculto: mensagem, chamada e falha, e a resposta vai para a pessoa certa")
+
+    mute = lambda k="", v="": str(iface.TestSet(k, v))
+    for item, title in (("Por 1 hora", "Silenciado até"), ("Por 8 horas", "Silenciado até"),
+                        ("Até as 8h da manhã", "08:00"), ("Até eu reativar", "Silenciado|")):
+        assert title in mute("menu", item), (item, mute())
+        time.sleep(1); assert "sem som" in mute(), mute()
+        commands.put(dict(id="s", chat="Zeca", body="oi")); quiet(notes, 1)
+    commands.put({"call": {"name": "Zeca"}}); n = notes.get(timeout=10); assert "accept" in n["actions"], n
+    assert "com som" in mute(); commands.put({"call": None}); time.sleep(1)
+    mute("callsWhenMuted", "false"); commands.put({"call": {"name": "Zeca"}, "webBody": "Ligação de voz recebida"})
+    quiet(notes, 3); assert "sem som" in mute(); commands.put({"call": None}); time.sleep(1); mute("callsWhenMuted", "true")
+    assert "Silenciar" in mute("menu", "Reativar agora")
+    mute("silentUntil", str(int(time.time()) + 3)); commands.put(dict(id="s1", chat="Zeca", body="oi")); quiet(notes, 1)
+    time.sleep(3); message("s2", "Zeca"); assert "Silenciar" in mute() and "com som" in mute(), mute()
+    mute("check"); quiet(notes, 1)  # versão antiga: nada a avisar
+    release = "v99.1.0"; mute("check"); n = notes.get(timeout=5)
+    assert "99.1.0" in n["title"] and "news" in n["actions"], n
+    mute("check"); quiet(notes, 1); release = "<b>x</b>"; mute("check"); quiet(notes, 1)
+    check("aviso de nova versão: uma vez por versão")
+    check("silenciar por tempo: volta sozinho, e as chamadas passam se permitido")
 
     n = message("f", "Eva")
     emit(server.ActionInvoked, n["id"], "read")
@@ -194,6 +254,12 @@ try:
         bar("Ver vídeo"); assert events.get(timeout=8) == opened
         bar("Ocultar"); assert events.get(timeout=5) == shut
         wait(lambda: "Desligar" in bar(), "a barrinha não voltou")
+        for i in range(int(os.environ.get("ZAPINHO_TEST_SWAPS", "3"))):  # trocas rápidas já derrubaram o app
+            bar("Ver vídeo"); wait(lambda: "Ocultar" in bar(), f"a janelinha não voltou (troca {i})")
+            bar("Ocultar"); wait(lambda: "Ver vídeo" in bar(), f"a barrinha não voltou (troca {i})")
+        while True:
+            try: events.get(timeout=1)
+            except queue.Empty: break
         bar("Desligar"); assert events.get(timeout=5)["type"] == "hangup"
         check("janelinha de vídeo: abre, oculta e volta")
         n = ring("Júlia", True); emit(server.ActionInvoked, n["id"], "accept")

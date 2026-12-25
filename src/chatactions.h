@@ -10,12 +10,14 @@ class QWebEnginePage;
 class ChatActions : public QObject {
     Q_OBJECT
 public:
-    using Done = std::function<void(bool ok, const QString &error)>;
+    // canRetry: falso se a mensagem pode já ter sido enviada.
+    using Done = std::function<void(bool ok, const QString &error, bool canRetry)>;
     struct Job {
         QString chat;
         std::function<void()> openChat;
         std::optional<QString> text; // ausente: marcar como lida
         Done done;
+        QString preview = {}; // texto da mensagem, para distinguir conversas de mesmo nome
     };
     ChatActions(QWebEnginePage *page, std::function<bool()> windowVisible, QObject *parent);
     void enqueue(Job job);
@@ -24,7 +26,7 @@ public:
 private:
     void next();
     void poll(int id, int triesLeft);
-    void finish(bool ok, const QString &error);
+    void finish(bool ok, const QString &error, bool canRetry);
     void spoofFocus(bool on);
 
     QWebEnginePage *m_page;
